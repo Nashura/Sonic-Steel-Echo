@@ -24,6 +24,7 @@ package {
         private static const RETURN_END:int = 292;
         private static const INTRO:int = 293;
         private static const INTRO_SKIP:int = 4051;
+        private static const BATTLE_INTRO:int = 4216;
         private static const BATTLE_MENU:int = 4254;
         private static const POW_MENU:int = 4255;
         private static const SONIC_ATTACK:int = 4256;
@@ -62,9 +63,21 @@ package {
         private var sonicMPFill:DisplayObject;
         private var mechaHPFill:DisplayObject;
 
+        private var battleMusic:BattleMusic = new BattleMusic();
+        private var menuMusic:BattleMusic = new BattleMusic("MainMenuOST.mp3");
+        private var interfaceSounds:InterfaceSounds = new InterfaceSounds();
+
+        private function startBattleMusic():void {
+            battleMusic.start();
+        }
+
+        private function stopBattleMusic():void {
+            battleMusic.stop();
+        }
+
         public function main() {
             addFrameScript(MENU - 1, openMainMenu, SETTINGS - 1, openSettings,
-                RETURN_END - 1, finishReturn,
+                RETURN_END - 1, finishReturn, BATTLE_INTRO - 1, startBattleMusic,
                 BATTLE_MENU - 1, showBattleMenu,
                 POW_MENU - 1, showBattleMenu, SONIC_ATTACK_END - 1, resolveSonicAttack,
                 MECHA_ATTACK_END - 1, resolveMechaAttack);
@@ -101,6 +114,7 @@ package {
                     leaveMainMenu(SETTINGS_TRANSITION);
                 }
             } else if (name == "Exit_Button" || containsButton("Exit_Button", 1380, event)) {
+                interfaceSounds.play(InterfaceSounds.MENU_SELECT);
                 clearMenuHover();
                 gotoAndPlay(RETURN_TRANSITION);
             }
@@ -149,6 +163,7 @@ package {
 
         private function openMainMenu():void {
             stop();
+            menuMusic.start();
             addEventListener(Event.EXIT_FRAME, syncMenuPointer);
         }
 
@@ -163,7 +178,9 @@ package {
         }
 
         private function leaveMainMenu(frame:int):void {
+            interfaceSounds.play(InterfaceSounds.MENU_SELECT);
             clearMenuHover();
+            if (frame == INTRO) menuMusic.fadeOut();
             gotoAndPlay(frame);
         }
 
@@ -277,6 +294,7 @@ package {
                 hideBattleOverlay();
                 gotoAndPlay(SONIC_ATTACK);
             } else if (containsButton("Button_POWMoves", 1248, event, 215)) {
+                interfaceSounds.play(InterfaceSounds.BATTLE_SELECT);
                 gotoAndStop(POW_MENU);
             }
         }
@@ -320,6 +338,7 @@ package {
             attackInProgress = false;
             if (sonicHP == 0 || mechaHP == 0) {
                 demoEnded = true;
+                stopBattleMusic();
                 updateBattleMessage();
             } else {
                 gotoAndStop(BATTLE_MENU);
@@ -384,6 +403,7 @@ package {
         private function attachKeyboard(event:Event = null):void {
             if (keyboardStage != null) return;
             keyboardStage = stage;
+            interfaceSounds.preload();
             keyboardStage.addEventListener(KeyboardEvent.KEY_DOWN, handleKeyDown);
             keyboardStage.addEventListener(KeyboardEvent.KEY_UP, handleKeyUp);
             keyboardStage.addEventListener(Event.DEACTIVATE, handleInputDeactivate);
@@ -399,6 +419,8 @@ package {
             removeEventListener(Event.ENTER_FRAME, resumeMenu);
             removeEventListener(Event.ENTER_FRAME, afterBattleAnimation);
             removeEventListener(Event.EXIT_FRAME, refreshBattleGauges);
+            stopBattleMusic();
+            menuMusic.stop();
             hideBattleOverlay();
             if (keyboardStage == null) return;
             keyboardStage.removeEventListener(KeyboardEvent.KEY_DOWN, handleKeyDown);
@@ -417,6 +439,7 @@ package {
 
         private function handleKeyDown(event:KeyboardEvent):void {
             if (event.keyCode == Keyboard.ESCAPE && currentFrame == POW_MENU && !demoEnded) {
+                interfaceSounds.play(InterfaceSounds.BATTLE_BACK);
                 gotoAndStop(BATTLE_MENU);
                 return;
             }
