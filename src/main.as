@@ -8,7 +8,6 @@ package {
     import flash.events.Event;
     import flash.events.KeyboardEvent;
     import flash.events.MouseEvent;
-    import flash.geom.ColorTransform;
     import flash.geom.Point;
     import flash.geom.Rectangle;
     import flash.text.TextField;
@@ -43,12 +42,6 @@ package {
         private var keyboardStage:Stage;
         private var enterPressed:Boolean;
         private var lastMenuPress:MouseEvent;
-        private var startControl:SimpleButton;
-        private var configControl:SimpleButton;
-        private var exitControl:SimpleButton;
-        private var hoveredControl:SimpleButton;
-        private var normalColor:ColorTransform;
-        private var pointerInside:Boolean = true;
         private var sonicHP:int = MAX_SONIC_HP;
         private var sonicMP:int = MAX_SONIC_MP;
         private var mechaHP:int = MAX_MECHA_HP;
@@ -81,7 +74,7 @@ package {
                 BATTLE_MENU - 1, showBattleMenu,
                 POW_MENU - 1, showBattleMenu, SONIC_ATTACK_END - 1, resolveSonicAttack,
                 MECHA_ATTACK_END - 1, resolveMechaAttack);
-            trace("[Steel Echo] Menu input ready");
+            trace("[Steel Echo] Menu input ready (MOUSE_DOWN)");
             addEventListener(Event.ADDED_TO_STAGE, attachKeyboard);
             addEventListener(Event.REMOVED_FROM_STAGE, detachKeyboard);
             if (stage != null) attachKeyboard();
@@ -115,7 +108,6 @@ package {
                 }
             } else if (name == "Exit_Button" || containsButton("Exit_Button", 1380, event)) {
                 interfaceSounds.play(InterfaceSounds.MENU_SELECT);
-                clearMenuHover();
                 gotoAndPlay(RETURN_TRANSITION);
             }
         }
@@ -164,91 +156,16 @@ package {
         private function openMainMenu():void {
             stop();
             menuMusic.start();
-            addEventListener(Event.EXIT_FRAME, syncMenuPointer);
         }
 
         private function openSettings():void {
             stop();
-            addEventListener(Event.EXIT_FRAME, syncMenuPointer);
-        }
-
-        private function syncMenuPointer(event:Event):void {
-            removeEventListener(Event.EXIT_FRAME, syncMenuPointer);
-            refreshMenuHover();
         }
 
         private function leaveMainMenu(frame:int):void {
             interfaceSounds.play(InterfaceSounds.MENU_SELECT);
-            clearMenuHover();
             if (frame == INTRO) menuMusic.fadeOut();
             gotoAndPlay(frame);
-        }
-
-        private function clearMenuHover():void {
-            setMenuHover(null);
-            startControl = null;
-            configControl = null;
-            exitControl = null;
-        }
-
-        private function refreshMenuHover():void {
-            if ((currentFrame != MENU && currentFrame != SETTINGS) ||
-                !pointerInside || keyboardStage == null) {
-                clearMenuHover();
-                return;
-            }
-
-            var x:Number = keyboardStage.mouseX;
-            var y:Number = keyboardStage.mouseY;
-            if (currentFrame == SETTINGS) {
-                if (exitControl == null || exitControl.stage != keyboardStage) {
-                    exitControl = findInstance(this, "Exit_Button") as SimpleButton;
-                }
-                setMenuHover(pointerOnButton(exitControl, 1380, 188, x, y) ? exitControl : null);
-                return;
-            }
-
-            if (startControl == null || startControl.stage != keyboardStage) {
-                startControl = findInstance(this, "Button_Start") as SimpleButton;
-            }
-            if (configControl == null || configControl.stage != keyboardStage) {
-                configControl = findInstance(this, "Config_Button") as SimpleButton;
-            }
-            if (pointerOnButton(startControl, 1480, 188, x, y)) {
-                setMenuHover(startControl);
-            } else if (pointerOnButton(configControl, 1390, 188, x, y)) {
-                setMenuHover(configControl);
-            } else {
-                setMenuHover(null);
-            }
-        }
-
-        private function setMenuHover(button:SimpleButton):void {
-            if (button == hoveredControl) return;
-            if (hoveredControl != null) hoveredControl.transform.colorTransform = normalColor;
-            hoveredControl = button;
-            normalColor = null;
-            if (button == null) return;
-
-            // Tint the instance without moving or reusing artwork between button states.
-            normalColor = button.transform.colorTransform;
-            button.transform.colorTransform = new ColorTransform(0, 0, 0,
-                normalColor.alphaMultiplier, 255, 255, 255, normalColor.alphaOffset);
-        }
-
-        private function handleMenuPointerMove(event:MouseEvent):void {
-            pointerInside = true;
-            refreshMenuHover();
-        }
-
-        private function handleMenuPointerLeave(event:Event):void {
-            pointerInside = false;
-            setMenuHover(null);
-        }
-
-        private function handleInputDeactivate(event:Event):void {
-            handleMenuPointerLeave(event);
-            resetEnter();
         }
 
         private function showBattleMenu():void {
@@ -406,9 +323,7 @@ package {
             interfaceSounds.preload();
             keyboardStage.addEventListener(KeyboardEvent.KEY_DOWN, handleKeyDown);
             keyboardStage.addEventListener(KeyboardEvent.KEY_UP, handleKeyUp);
-            keyboardStage.addEventListener(Event.DEACTIVATE, handleInputDeactivate);
-            keyboardStage.addEventListener(Event.MOUSE_LEAVE, handleMenuPointerLeave);
-            keyboardStage.addEventListener(MouseEvent.MOUSE_MOVE, handleMenuPointerMove);
+            keyboardStage.addEventListener(Event.DEACTIVATE, resetEnter);
             keyboardStage.addEventListener(Event.RESIZE, updateBattleMessage);
             // Capture catches button/child targets; bubbling also covers Stage itself.
             keyboardStage.addEventListener(MouseEvent.MOUSE_DOWN, handleMenuPress, true);
@@ -425,15 +340,12 @@ package {
             if (keyboardStage == null) return;
             keyboardStage.removeEventListener(KeyboardEvent.KEY_DOWN, handleKeyDown);
             keyboardStage.removeEventListener(KeyboardEvent.KEY_UP, handleKeyUp);
-            keyboardStage.removeEventListener(Event.DEACTIVATE, handleInputDeactivate);
-            keyboardStage.removeEventListener(Event.MOUSE_LEAVE, handleMenuPointerLeave);
-            keyboardStage.removeEventListener(MouseEvent.MOUSE_MOVE, handleMenuPointerMove);
-            removeEventListener(Event.EXIT_FRAME, syncMenuPointer);
-            clearMenuHover();
+            keyboardStage.removeEventListener(Event.DEACTIVATE, resetEnter);
             keyboardStage.removeEventListener(Event.RESIZE, updateBattleMessage);
             keyboardStage.removeEventListener(MouseEvent.MOUSE_DOWN, handleMenuPress, true);
             keyboardStage.removeEventListener(MouseEvent.MOUSE_DOWN, handleMenuPress);
             keyboardStage = null;
+            lastMenuPress = null;
             resetEnter();
         }
 
