@@ -14,6 +14,9 @@ package {
     import flash.text.TextFormat;
     import flash.text.TextFormatAlign;
     import flash.ui.Keyboard;
+    import flash.utils.clearTimeout;
+    import flash.utils.getTimer;
+    import flash.utils.setTimeout;
 
     public class main extends MovieClip {
         private static const MENU:int = 227;
@@ -28,12 +31,45 @@ package {
         private static const POW_MENU:int = 4255;
         private static const SONIC_ATTACK:int = 4256;
         private static const SONIC_ATTACK_END:int = 4378;
+        private static const MECHA_ATTACK:int = 4379;
         private static const MECHA_ATTACK_END:int = 4498;
+        private static const SPIN_DASH:int = 4499;
+        private static const SPIN_DASH_END:int = 4695;
+        private static const PHANTOM_RUSH:int = 4696;
+        private static const PHANTOM_RUSH_END:int = 5312;
+        private static const HOMING_SHOT:int = 5313;
+        private static const HOMING_SHOT_END:int = 5450;
+        private static const HEAL:int = 5451;
+        private static const HEAL_END:int = 5553;
+        private static const MECHA_SPECIAL:int = 5554;
+        private static const MECHA_SPECIAL_END:int = 5764;
 
         private static const MAX_SONIC_HP:int = 720;
         private static const MAX_SONIC_MP:int = 175;
         private static const MAX_MECHA_HP:int = 5500;
         private static const HOMING_ATTACK:int = 480;
+        private static const SPIN_DASH_POWER:int = 720;
+        private static const SPIN_DASH_COST:int = 20;
+        private static const PHANTOM_RUSH_POWER:int = 1040;
+        private static const PHANTOM_RUSH_COST:int = 35;
+        private static const HOMING_SHOT_POWER:int = 600;
+        private static const HOMING_SHOT_COST:int = 15;
+        private static const HOMING_SHOT_REDUCTION:int = 60;
+        private static const HEAL_COST:int = 15;
+        private static const HEAL_AMOUNT:int = 260;
+        private static const HOMING_ATTACK_IMPACT:int = 4369;
+        private static const MECHA_ATTACK_IMPACT:int = 4489;
+        private static const SPIN_DASH_IMPACT:int = 4689;
+        private static const PHANTOM_RUSH_IMPACT:int = 5305;
+        private static const HOMING_SHOT_IMPACT:int = 5441;
+        private static const HEAL_IMPACT:int = 5538;
+        private static const MECHA_SPECIAL_IMPACT:int = 5753;
+        private static const IMPACT_GLYPHS:String = "0123456789+-";
+        private static const IMPACT_ADVANCE:Number = 26;
+        private static const IMPACT_HOLD_MS:int = 1100;
+        private static const IMPACT_FADE_MS:int = 300;
+        private static const SONIC_IMPACT_TARGET:String = "SonicImpactTarget";
+        private static const MECHA_IMPACT_TARGET:String = "MechaImpactTarget";
         private static const MECHA_PHASE_THRESHOLD:int = 2750;
         private static const PHASE_ONE:Array = [0, 1, 0, 2];
         private static const PHASE_TWO:Array = [1, 2, 0];
@@ -49,7 +85,16 @@ package {
         private var mechaMoveIndex:int = 0;
         private var mechaMove:int = 0;
         private var attackInProgress:Boolean;
+        private var sonicActionPower:int;
+        private var counterReduction:int;
+        private var attackEndFrame:int;
+        private var impactStartFrame:int;
+        private var impactHoldStarted:int = -1;
+        private var impactTimeout:uint;
+        private var impactTarget:String;
+        private var impactLabel:Sprite;
         private var demoEnded:Boolean;
+        private var battleNotice:String = "";
         private var battleOverlay:Sprite;
         private var battleMessage:TextField;
         private var sonicHPFill:DisplayObject;
@@ -72,8 +117,14 @@ package {
             addFrameScript(MENU - 1, openMainMenu, SETTINGS - 1, openSettings,
                 RETURN_END - 1, finishReturn, BATTLE_INTRO - 1, startBattleMusic,
                 BATTLE_MENU - 1, showBattleMenu,
-                POW_MENU - 1, showBattleMenu, SONIC_ATTACK_END - 1, resolveSonicAttack,
-                MECHA_ATTACK_END - 1, resolveMechaAttack);
+                POW_MENU - 1, showBattleMenu,
+                HOMING_ATTACK_IMPACT - 1, resolveSonicAction, SONIC_ATTACK_END - 1, finishAttack,
+                SPIN_DASH_IMPACT - 1, resolveSonicAction, SPIN_DASH_END - 1, finishAttack,
+                PHANTOM_RUSH_IMPACT - 1, resolveSonicAction, PHANTOM_RUSH_END - 1, finishAttack,
+                HOMING_SHOT_IMPACT - 1, resolveSonicAction, HOMING_SHOT_END - 1, finishAttack,
+                HEAL_IMPACT - 1, resolveSonicAction, HEAL_END - 1, finishAttack,
+                MECHA_ATTACK_IMPACT - 1, resolveMechaAttack, MECHA_ATTACK_END - 1, finishAttack,
+                MECHA_SPECIAL_IMPACT - 1, resolveMechaAttack, MECHA_SPECIAL_END - 1, finishAttack);
             trace("[Steel Echo] Menu input ready (MOUSE_DOWN)");
             addEventListener(Event.ADDED_TO_STAGE, attachKeyboard);
             addEventListener(Event.REMOVED_FROM_STAGE, detachKeyboard);
@@ -82,10 +133,10 @@ package {
 
         private function handleMenuPress(event:MouseEvent):void {
             var frame:int = currentFrame;
-            if ((frame != MENU && frame != SETTINGS && frame != BATTLE_MENU) ||
-                event == lastMenuPress) return;
+            if ((frame != MENU && frame != SETTINGS && frame != BATTLE_MENU &&
+                frame != POW_MENU) || event == lastMenuPress) return;
             lastMenuPress = event;
-            if (frame == BATTLE_MENU) {
+            if (frame == BATTLE_MENU || frame == POW_MENU) {
                 handleBattlePress(event);
                 return;
             }
@@ -114,18 +165,19 @@ package {
 
         private function containsButton(name:String, width:Number, event:MouseEvent,
                                         height:Number = 188):Boolean {
-            return pointerOnButton(findInstance(this, name), width, height, event.stageX, event.stageY);
+            return pointerOnButton(findInstance(this, name), new Rectangle(0, 0, width, height),
+                event.stageX, event.stageY);
         }
 
-        private function pointerOnButton(button:DisplayObject, width:Number, height:Number,
+        private function pointerOnButton(button:DisplayObject, bounds:Rectangle,
                                          stageX:Number, stageY:Number):Boolean {
             if (button == null || !button.visible) return false;
             // Get the projected footprint from the actual button instance.
             var corners:Array = [
-                button.localToGlobal(new Point(0, 0)),
-                button.localToGlobal(new Point(width, 0)),
-                button.localToGlobal(new Point(width, height)),
-                button.localToGlobal(new Point(0, height))
+                button.localToGlobal(new Point(bounds.left, bounds.top)),
+                button.localToGlobal(new Point(bounds.right, bounds.top)),
+                button.localToGlobal(new Point(bounds.right, bounds.bottom)),
+                button.localToGlobal(new Point(bounds.left, bounds.bottom))
             ];
             var left:Number = corners[0].x;
             var top:Number = corners[0].y;
@@ -170,6 +222,7 @@ package {
 
         private function showBattleMenu():void {
             stop();
+            battleNotice = "";
             refreshBattleGauges();
             updateBattleMessage();
             // Animate can replace a camera-layer child after the frame script runs.
@@ -181,16 +234,17 @@ package {
                 removeEventListener(Event.EXIT_FRAME, refreshBattleGauges);
                 return;
             }
-            if (sonicHPFill == null || sonicHPFill.stage == null) {
+            if (sonicHPFill == null || sonicHPFill.stage == null ||
+                sonicMPFill == null || sonicMPFill.stage == null) {
                 var sonicBar:DisplayObjectContainer = findInstance(this, "HPBAR_Sonic") as DisplayObjectContainer;
                 if (sonicBar != null) {
-                    sonicHPFill = sonicBar.getChildByName("SonicHPFill");
-                    sonicMPFill = sonicBar.getChildByName("SonicMPFill");
+                    sonicHPFill = findInstance(sonicBar, "SonicHPFill");
+                    sonicMPFill = findInstance(sonicBar, "SonicMPFill");
                 }
             }
             if (mechaHPFill == null || mechaHPFill.stage == null) {
                 var mechaBar:DisplayObjectContainer = findInstance(this, "HPBar_Mecha") as DisplayObjectContainer;
-                if (mechaBar != null) mechaHPFill = mechaBar.getChildByName("MechaHPFill");
+                if (mechaBar != null) mechaHPFill = findInstance(mechaBar, "MechaHPFill");
             }
             setGauge(sonicHPFill, sonicHP, MAX_SONIC_HP);
             setGauge(sonicMPFill, sonicMP, MAX_SONIC_MP);
@@ -206,32 +260,72 @@ package {
 
         private function handleBattlePress(event:MouseEvent):void {
             if (attackInProgress || demoEnded) return;
+            if (currentFrame == POW_MENU) {
+                if (hitBattleAction("Button_Spindash", event)) {
+                    beginSonicAction(SPIN_DASH, SPIN_DASH_END, SPIN_DASH_COST, SPIN_DASH_POWER);
+                } else if (hitBattleAction("Button_PhantomRush", event)) {
+                    beginSonicAction(PHANTOM_RUSH, PHANTOM_RUSH_END, PHANTOM_RUSH_COST, PHANTOM_RUSH_POWER);
+                } else if (hitBattleAction("Button_HomingShot", event)) {
+                    beginSonicAction(HOMING_SHOT, HOMING_SHOT_END, HOMING_SHOT_COST, HOMING_SHOT_POWER);
+                }
+                return;
+            }
+
             if (containsButton("Button_Attack", 1254, event, 216)) {
-                attackInProgress = true;
-                hideBattleOverlay();
-                gotoAndPlay(SONIC_ATTACK);
+                beginSonicAction(SONIC_ATTACK, SONIC_ATTACK_END, 0, HOMING_ATTACK);
             } else if (containsButton("Button_POWMoves", 1248, event, 215)) {
                 interfaceSounds.play(InterfaceSounds.BATTLE_SELECT);
                 gotoAndStop(POW_MENU);
+            } else if (hitBattleAction("Button_Heal", event)) {
+                beginSonicAction(HEAL, HEAL_END, HEAL_COST, 0);
             }
         }
 
-        private function resolveSonicAttack():void {
-            if (!attackInProgress || demoEnded) return;
-            var percent:int = 95 + Math.floor(Math.random() * 11);
-            var damage:int = Math.floor(HOMING_ATTACK * percent / 100);
-            mechaHP = Math.max(0, mechaHP - damage);
-            if (mechaHP == 0) {
-                finishBattleRound();
+        private function hitBattleAction(name:String, event:MouseEvent):Boolean {
+            var button:DisplayObject = findInstance(this, name);
+            return button != null && pointerOnButton(button, button.getBounds(button),
+                event.stageX, event.stageY);
+        }
+
+        private function beginSonicAction(frame:int, endFrame:int, mpCost:int, power:int):void {
+            if (sonicMP < mpCost) {
+                battleNotice = "Недостаточно MP";
+                updateBattleMessage();
+                return;
             }
-            // On a surviving Mecha-Sonic, frame 4379 follows naturally.
+
+            sonicMP -= mpCost;
+            attackEndFrame = endFrame;
+            sonicActionPower = power;
+            counterReduction = frame == HOMING_SHOT ? HOMING_SHOT_REDUCTION : 0;
+            attackInProgress = true;
+            refreshBattleGauges();
+            hideBattleOverlay();
+            gotoAndPlay(frame);
+        }
+
+        private function resolveSonicAction():void {
+            if (!attackInProgress || demoEnded || impactLabel != null) return;
+            if (currentFrame == HEAL_IMPACT) {
+                var healing:int = Math.min(HEAL_AMOUNT, MAX_SONIC_HP - sonicHP);
+                sonicHP += healing;
+                showImpact("+" + healing, SONIC_IMPACT_TARGET, true);
+                return;
+            }
+
+            var percent:int = 95 + Math.floor(Math.random() * 11);
+            var damage:int = Math.min(mechaHP, Math.floor(sonicActionPower * percent / 100));
+            mechaHP -= damage;
+            showImpact("-" + damage, MECHA_IMPACT_TARGET);
         }
 
         private function resolveMechaAttack():void {
-            if (!attackInProgress || demoEnded) return;
-            sonicHP = Math.max(0, sonicHP - int(MECHA_DAMAGE[mechaMove]));
+            if (!attackInProgress || demoEnded || impactLabel != null) return;
+            var damage:int = Math.min(sonicHP, Math.max(0, int(MECHA_DAMAGE[mechaMove]) - counterReduction));
+            sonicHP -= damage;
+            counterReduction = 0;
             if (sonicHP > 0) planNextMechaMove();
-            finishBattleRound();
+            showImpact("-" + damage, SONIC_IMPACT_TARGET);
         }
 
         private function planNextMechaMove():void {
@@ -245,26 +339,115 @@ package {
             mechaMove = int(cycle[mechaMoveIndex % cycle.length]);
         }
 
-        private function finishBattleRound():void {
-            stop();
-            addEventListener(Event.ENTER_FRAME, afterBattleAnimation);
+        private function showImpact(value:String, target:String, healing:Boolean = false):void {
+            if (keyboardStage == null) return;
+
+            impactLabel = new Sprite();
+            impactLabel.mouseEnabled = false;
+            impactLabel.mouseChildren = false;
+            impactTarget = target;
+            impactStartFrame = currentFrame;
+            for (var i:int = 0; i < value.length; i++) {
+                var digit:MovieClip = healing ? new Heal_Digit() : new Damage_digit();
+                impactLabel.addChild(digit);
+                digit.gotoAndStop(IMPACT_GLYPHS.indexOf(value.charAt(i)) + 1);
+                digit.x = i * IMPACT_ADVANCE;
+            }
+            keyboardStage.addChild(impactLabel);
+            updateImpact();
+            addEventListener(Event.EXIT_FRAME, updateImpact);
         }
 
-        private function afterBattleAnimation(event:Event):void {
-            removeEventListener(Event.ENTER_FRAME, afterBattleAnimation);
-            attackInProgress = false;
+        private function updateImpact(event:Event = null):void {
+            if (keyboardStage == null || impactLabel == null) return;
+            var opacity:Number;
+            if (impactHoldStarted < 0) {
+                var fadeFrames:Number = Math.min(4, (attackEndFrame - impactStartFrame) / 3);
+                opacity = (currentFrame - impactStartFrame) / fadeFrames;
+            } else {
+                var fadeElapsed:int = getTimer() - impactHoldStarted - IMPACT_HOLD_MS;
+                opacity = 1 - fadeElapsed / IMPACT_FADE_MS;
+            }
+            opacity = Math.max(0, Math.min(1, opacity));
+            impactLabel.alpha = opacity * opacity * (3 - 2 * opacity);
+
+            // The camera is stationary during the hold. Reposition only on resize.
+            if (impactHoldStarted >= 0 && event != null) return;
+
+            var width:Number = keyboardStage.stageWidth;
+            var height:Number = keyboardStage.stageHeight;
+            var scale:Number = height / 360;
+            impactLabel.scaleX = scale;
+            impactLabel.scaleY = scale;
+            var labelWidth:Number = (impactLabel.numChildren * IMPACT_ADVANCE + 4) * scale;
+            var labelHeight:Number = 37 * scale;
+            var centerX:Number = width * (impactTarget == SONIC_IMPACT_TARGET ? 0.76 : 0.28);
+            var headY:Number = height * 0.46;
+            var character:DisplayObject = findInstance(this, impactTarget);
+            if (character != null) {
+                var bounds:Rectangle = character.getBounds(keyboardStage);
+                if (bounds.width > 0 && bounds.height > 0 &&
+                    bounds.intersects(new Rectangle(0, 0, width, height))) {
+                    centerX = bounds.x + bounds.width / 2;
+                    headY = bounds.top;
+                }
+            }
+            impactLabel.x = Math.max(4, Math.min(width - labelWidth - 4, centerX - labelWidth / 2));
+            impactLabel.y = Math.max(4, Math.min(height - labelHeight - 4, headY - labelHeight - 4));
+        }
+
+        private function finishAttack():void {
+            if (!attackInProgress || demoEnded || currentFrame != attackEndFrame) return;
+            stop();
+            if (impactLabel == null) {
+                addEventListener(Event.ENTER_FRAME, continueBattle);
+                return;
+            }
+            impactHoldStarted = getTimer();
+            impactTimeout = setTimeout(continueBattle, IMPACT_HOLD_MS + IMPACT_FADE_MS);
+            updateImpact();
+        }
+
+        private function continueBattle(event:Event = null):void {
+            removeEventListener(Event.ENTER_FRAME, continueBattle);
+            hideImpact();
             if (sonicHP == 0 || mechaHP == 0) {
+                attackInProgress = false;
                 demoEnded = true;
                 stopBattleMusic();
                 updateBattleMessage();
-            } else {
+            } else if (currentFrame == MECHA_ATTACK_END || currentFrame == MECHA_SPECIAL_END) {
+                attackInProgress = false;
                 gotoAndStop(BATTLE_MENU);
+            } else if (mechaMove == 0) {
+                attackEndFrame = MECHA_ATTACK_END;
+                gotoAndPlay(MECHA_ATTACK);
+            } else {
+                attackEndFrame = MECHA_SPECIAL_END;
+                gotoAndPlay(MECHA_SPECIAL);
             }
+        }
+
+        private function hideImpact():void {
+            removeEventListener(Event.EXIT_FRAME, updateImpact);
+            if (impactTimeout != 0) clearTimeout(impactTimeout);
+            impactTimeout = 0;
+            impactHoldStarted = -1;
+            if (impactLabel != null && impactLabel.parent != null) {
+                impactLabel.parent.removeChild(impactLabel);
+            }
+            impactLabel = null;
+        }
+
+        private function onBattleResize(event:Event):void {
+            updateBattleMessage();
+            updateImpact();
         }
 
         private function updateBattleMessage(event:Event = null):void {
             if (keyboardStage == null) return;
-            if (!demoEnded && (currentFrame != BATTLE_MENU && currentFrame != POW_MENU || mechaMove == 0)) {
+            if (!demoEnded && (battleNotice == "" ||
+                (currentFrame != BATTLE_MENU && currentFrame != POW_MENU))) {
                 hideBattleOverlay();
                 return;
             }
@@ -273,6 +456,7 @@ package {
                 battleOverlay.mouseEnabled = false;
                 battleOverlay.mouseChildren = false;
                 battleMessage = new TextField();
+                battleMessage.multiline = true;
                 battleMessage.selectable = false;
                 battleMessage.mouseEnabled = false;
                 battleOverlay.addChild(battleMessage);
@@ -295,9 +479,17 @@ package {
             format.align = TextFormatAlign.CENTER;
             battleMessage.defaultTextFormat = format;
             battleMessage.width = width;
-            battleMessage.height = fontSize * 1.6;
+            battleMessage.height = fontSize * (demoEnded ? 2.5 : 1.6);
             battleMessage.y = demoEnded ? (height - battleMessage.height) / 2 : height * 0.875;
-            battleMessage.text = demoEnded ? "Конец демо" : "Меха-Соник готовит спецатаку № " + mechaMove;
+            if (demoEnded) {
+                var title:String = mechaHP == 0 ? "Победил" : "Проиграл";
+                battleMessage.text = title + "\nСпасибо за прохождение демо-версии!";
+                var subtitleFormat:TextFormat = new TextFormat();
+                subtitleFormat.size = Math.round(fontSize * 0.65);
+                battleMessage.setTextFormat(subtitleFormat, title.length + 1, battleMessage.length);
+            } else {
+                battleMessage.text = battleNotice;
+            }
         }
 
         private function hideBattleOverlay():void {
@@ -324,7 +516,7 @@ package {
             keyboardStage.addEventListener(KeyboardEvent.KEY_DOWN, handleKeyDown);
             keyboardStage.addEventListener(KeyboardEvent.KEY_UP, handleKeyUp);
             keyboardStage.addEventListener(Event.DEACTIVATE, resetEnter);
-            keyboardStage.addEventListener(Event.RESIZE, updateBattleMessage);
+            keyboardStage.addEventListener(Event.RESIZE, onBattleResize);
             // Capture catches button/child targets; bubbling also covers Stage itself.
             keyboardStage.addEventListener(MouseEvent.MOUSE_DOWN, handleMenuPress, true);
             keyboardStage.addEventListener(MouseEvent.MOUSE_DOWN, handleMenuPress);
@@ -332,7 +524,8 @@ package {
 
         private function detachKeyboard(event:Event):void {
             removeEventListener(Event.ENTER_FRAME, resumeMenu);
-            removeEventListener(Event.ENTER_FRAME, afterBattleAnimation);
+            removeEventListener(Event.ENTER_FRAME, continueBattle);
+            hideImpact();
             removeEventListener(Event.EXIT_FRAME, refreshBattleGauges);
             stopBattleMusic();
             menuMusic.stop();
@@ -341,7 +534,7 @@ package {
             keyboardStage.removeEventListener(KeyboardEvent.KEY_DOWN, handleKeyDown);
             keyboardStage.removeEventListener(KeyboardEvent.KEY_UP, handleKeyUp);
             keyboardStage.removeEventListener(Event.DEACTIVATE, resetEnter);
-            keyboardStage.removeEventListener(Event.RESIZE, updateBattleMessage);
+            keyboardStage.removeEventListener(Event.RESIZE, onBattleResize);
             keyboardStage.removeEventListener(MouseEvent.MOUSE_DOWN, handleMenuPress, true);
             keyboardStage.removeEventListener(MouseEvent.MOUSE_DOWN, handleMenuPress);
             keyboardStage = null;
